@@ -34,7 +34,6 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!listaFuncoes || listaFuncoes.children.length >= 30) return;
     const linha = document.createElement("div");
     linha.className = "linha-funcao";
-    linha.style.cssText = "display:flex;gap:8px;align-items:center";
     const input = document.createElement("input");
     input.type = "text";
     input.name = "funcoes";
@@ -170,3 +169,34 @@ async function desenharEscala(m) {
       : reject(new Error("Não foi possível criar o cartão")), "image/png");
   });
 }
+
+// Confirmação antes de ações destrutivas (substitui atributos onclick/onsubmit, que a CSP bloqueia).
+document.addEventListener("click", e => {
+  const botao = e.target.closest?.("button[data-confirmar]");
+  if (botao && !confirm(botao.dataset.confirmar)) e.preventDefault();
+});
+document.addEventListener("submit", e => {
+  const form = e.target;
+  if (form.dataset?.confirmar && !confirm(form.dataset.confirmar)) e.preventDefault();
+});
+
+// Busca pelo nome do servidor na página pública.
+document.addEventListener("DOMContentLoaded", () => {
+  const busca = document.getElementById("busca-nome");
+  if (!busca) return;
+  const normalizar = t => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+  const cartoes = [...document.querySelectorAll(".celebracao")];
+  const vazia = document.getElementById("busca-vazia");
+  busca.addEventListener("input", () => {
+    const termo = normalizar(busca.value);
+    let encontrados = 0;
+    cartoes.forEach(cartao => {
+      const nomes = [...cartao.querySelectorAll(".equipe-lista strong")].map(n => normalizar(n.textContent));
+      const mostrar = !termo || nomes.some(n => n.includes(termo));
+      cartao.hidden = !mostrar;
+      if (mostrar) encontrados++;
+    });
+    if (vazia) vazia.hidden = !termo || encontrados > 0;
+  });
+});
+

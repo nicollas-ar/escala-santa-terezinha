@@ -252,3 +252,4 @@ body{background:#f9f6ee}
   grid-template-columns: repeat(auto-fit, minmax(106px, 1fr));
   margin-top: 8px;
 }
+.ajuda-funcoes{margin:5px 0 10px}.lista-funcoes{display:grid;gap:10px}.linha-funcao{display:flex;gap:8px;align-items:center}.botao-adicionar-funcao{margin-top:12px}.contador-funcoes{margin-top:8px}.busca-servidor{display:grid;gap:6px;margin:0 0 22px;max-width:420px}

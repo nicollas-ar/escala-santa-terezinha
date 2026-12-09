@@ -25,6 +25,10 @@
 </section>
 <section class="secao" id="escalas">
   <div class="titulo-secao"><h2>Próximas escalas · {{ grupos[grupo] }}</h2></div>
+  <div class="busca-servidor">
+    <label for="busca-nome">Procurar meu nome</label>
+    <input id="busca-nome" type="search" placeholder="Digite seu nome" autocomplete="off">
+  </div>
   {% if missas %}
   <div class="grade-escalas">
     {% for m in missas %}{% include "_missa.html" %}{% endfor %}
@@ -32,5 +36,6 @@
   {% else %}
   <div class="estado-vazio"><h3>Nenhuma escala publicada para esta equipe</h3></div>
   {% endif %}
+  <p class="texto-suave" id="busca-vazia" hidden>Nenhuma escala encontrada para este nome nesta equipe.</p>
 </section>
 {% endblock %}

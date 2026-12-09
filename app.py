@@ -2,7 +2,9 @@
 import json
 import os
 import random
+import re
 import secrets
+import threading
 import time
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
@@ -112,6 +114,10 @@ def seguranca(resposta):
     resposta.headers["X-Frame-Options"] = "DENY"
     resposta.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     resposta.headers["Cache-Control"] = "no-store"
+    resposta.headers["Content-Security-Policy"] = (
+        "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; "
+        "script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'"
+    )
     return resposta
 
 def acesso(*perfis):
@@ -179,28 +185,57 @@ def index():
 def saude():
     return "ok", 200, {"Content-Type": "text/plain; charset=utf-8"}
 
-FALHAS = {}
+TENTATIVAS_MAX = 5
+BLOQUEIO_SEGUNDOS = 300
+_FALHAS = {}  # ip -> [falhas, instante em que o bloqueio termina (0 = sem bloqueio)]
+_falhas_lock = threading.Lock()
+# Verificação de senha de um usuário inexistente: custa o mesmo tempo e não revela contas.
+_HASH_FICTICIO = generate_password_hash(secrets.token_urlsafe(24))
+
+def _bloqueado(ip):
+    with _falhas_lock:
+        entrada = _FALHAS.get(ip)
+        if not entrada or not entrada[1]:
+            return False
+        if entrada[1] > time.time():
+            return True
+        del _FALHAS[ip]  # bloqueio terminou: a contagem recomeça do zero
+        return False
+
+def _registrar_falha(ip):
+    with _falhas_lock:
+        falhas = _FALHAS.get(ip, [0, 0])[0] + 1
+        bloqueio = time.time() + BLOQUEIO_SEGUNDOS if falhas >= TENTATIVAS_MAX else 0
+        _FALHAS[ip] = [falhas, bloqueio]
+        if len(_FALHAS) > 5000:  # impede crescimento sem limite
+            agora_t = time.time()
+            for chave in [k for k, v in _FALHAS.items() if v[1] and v[1] < agora_t]:
+                del _FALHAS[chave]
+
+def _limpar_falhas(ip):
+    with _falhas_lock:
+        _FALHAS.pop(ip, None)
+
 @app.route("/entrar", methods=["GET", "POST"])
 def entrar():
     if g.usuario:
         return redirect(url_for("painel"))
     if request.method == "POST":
         ip = request.remote_addr or "?"
-        falhas, bloqueio = FALHAS.get(ip, (0, 0))
-        if bloqueio > time.time():
+        if _bloqueado(ip):
             flash("Muitas tentativas. Tente novamente em alguns minutos.", "erro")
             return render_template("login.html"), 429
         login = request.form.get("usuario", "").strip()
         senha = request.form.get("senha", "")
         u = get_db().execute("SELECT * FROM usuarios WHERE usuario=?", (login,)).fetchone()
-        if u and u["ativo"] and u["perfil"] in ("padre", "coordenador") and check_password_hash(u["senha_hash"], senha):
+        senha_ok = check_password_hash(u["senha_hash"] if u else _HASH_FICTICIO, senha)
+        if u and senha_ok and u["ativo"] and u["perfil"] in ("padre", "coordenador"):
             session.clear()
             session["usuario_id"] = u["id"]
             session.permanent = True
-            FALHAS.pop(ip, None)
+            _limpar_falhas(ip)
             return redirect(url_for("painel"))
-        falhas += 1
-        FALHAS[ip] = (falhas, time.time() + 300 if falhas >= 5 else 0)
+        _registrar_falha(ip)
         flash("Usuário ou senha inválidos.", "erro")
     return render_template("login.html")
 
@@ -326,21 +361,39 @@ def sortear(db, mid, disponiveis, quantidade, data_missa, funcoes):
         db.execute("INSERT INTO escala (missa_id,servidor_id,funcao,ordem) VALUES (?,?,?,?)",
                    (mid, servidor, funcao, ordem))
 
+HORA_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+def ids_validos(valores):
+    try:
+        return [int(x) for x in valores]
+    except (TypeError, ValueError):
+        raise ValueError("Seleção de servidores inválida.")
+
 def dados_missa_form():
     nome = request.form.get("nome", "").strip()
-    data_txt = request.form.get("data", "")
-    hora = request.form.get("hora", "")
-    quantidade = int(request.form.get("quantidade", "0"))
     recado = request.form.get("recado", "").strip()
     funcoes = [x.strip() for x in request.form.getlist("funcoes") if x.strip()]
-    if not (2 <= len(nome) <= 100 and len(recado) <= 300 and 1 <= quantidade <= 30):
-        raise ValueError("Nome, quantidade ou recado inválidos.")
+    try:
+        quantidade = int(request.form.get("quantidade", "0"))
+    except ValueError:
+        raise ValueError("Informe uma quantidade de servidores válida.")
+    try:
+        data_obj = date.fromisoformat(request.form.get("data", ""))
+    except ValueError:
+        raise ValueError("Informe uma data válida.")
+    hora = request.form.get("hora", "")
+    if not HORA_RE.match(hora):
+        raise ValueError("Informe um horário válido.")
+    if not (2 <= len(nome) <= 100):
+        raise ValueError("O nome da celebração deve ter entre 2 e 100 caracteres.")
+    if not (1 <= quantidade <= 30):
+        raise ValueError("A quantidade deve ficar entre 1 e 30 servidores.")
+    if len(recado) > 300:
+        raise ValueError("A orientação pode ter no máximo 300 caracteres.")
     if len(funcoes) != quantidade or any(len(x) > 45 for x in funcoes):
         raise ValueError("Adicione uma função por vaga (até 30), com no máximo 45 caracteres.")
-    data_obj = date.fromisoformat(data_txt)
     if data_obj < agora().date():
         raise ValueError("A celebração não pode começar em uma data passada.")
-    datetime.strptime(hora, "%H:%M")
     return nome, data_obj, hora, quantidade, recado, funcoes
 
 @app.route("/missas/nova", methods=["GET", "POST"])
@@ -350,35 +403,28 @@ def nova_missa():
     servidores = [s for s in todos_servidores(grupo) if s["ativo"]]
     if request.method == "POST":
         try:
-            nome, inicial, hora, quantidade, recado, funcoes = dados_missa_form()
-            disponiveis = list(dict.fromkeys(int(x) for x in request.form.getlist("disponiveis")))
-            validos = {x["id"] for x in servidores}
+            nome, data_obj, hora, quantidade, recado, funcoes = dados_missa_form()
+            disponiveis = list(dict.fromkeys(ids_validos(request.form.getlist("disponiveis"))))
+            validos = {s["id"] for s in servidores}
             if not disponiveis or not set(disponiveis).issubset(validos) or quantidade > len(disponiveis):
                 raise ValueError("Selecione servidores ativos suficientes para a quantidade informada.")
             db = get_db()
-            for dia in [inicial]:
-                if database.POSTGRES:
-                    mid = db.execute(
-                        """INSERT INTO missas(nome,data,hora,quantidade,funcoes,recado,criado_por,grupo)
-                           VALUES (?,?,?,?,?,?,?,?) RETURNING id""",
-                        (nome, dia.isoformat(), hora, quantidade, json.dumps(funcoes), recado, g.usuario["id"], grupo)
-                    ).fetchone()["id"]
-                else:
-                    cur = db.execute(
-                        """INSERT INTO missas(nome,data,hora,quantidade,funcoes,recado,criado_por,grupo)
-                           VALUES (?,?,?,?,?,?,?,?)""",
-                        (nome, dia.isoformat(), hora, quantidade, json.dumps(funcoes), recado, g.usuario["id"], grupo)
-                    )
-                    mid = cur.lastrowid
-                for uid in disponiveis:
-                    db.execute("INSERT INTO missa_disponiveis(missa_id,servidor_id) VALUES (?,?)", (mid, uid))
-                sortear(db, mid, disponiveis, quantidade, dia.isoformat(), funcoes)
+            dados = (nome, data_obj.isoformat(), hora, quantidade, json.dumps(funcoes),
+                     recado, g.usuario["id"], grupo)
+            sql = "INSERT INTO missas(nome,data,hora,quantidade,funcoes,recado,criado_por,grupo) VALUES (?,?,?,?,?,?,?,?)"
+            if database.POSTGRES:
+                mid = db.execute(sql + " RETURNING id", dados).fetchone()["id"]
+            else:
+                mid = db.execute(sql, dados).lastrowid
+            for uid in disponiveis:
+                db.execute("INSERT INTO missa_disponiveis(missa_id,servidor_id) VALUES (?,?)", (mid, uid))
+            sortear(db, mid, disponiveis, quantidade, data_obj.isoformat(), funcoes)
             db.commit()
             flash("Celebração e escala criadas como rascunho. Revise antes de publicar.", "ok")
             return redirect(url_for("painel"))
-        except (ValueError, OverflowError) as exc:
+        except ValueError as exc:
             get_db().rollback()
-            flash(str(exc) if isinstance(exc, ValueError) else "Dados inválidos.", "erro")
+            flash(str(exc), "erro")
     return render_template("nova_missa.html", servidores=servidores, grupo=grupo)
 
 def missa_ou_404(mid):
@@ -413,7 +459,7 @@ def editar_missa(mid):
                 funcoes = request.form.getlist("funcao")
                 if len(ids_raw) != len(funcoes) or len(ids_raw) > 30:
                     raise ValueError("A escala enviada é inválida.")
-                ids = [int(x) for x in ids_raw if x]
+                ids = ids_validos([x for x in ids_raw if x])
                 permitidos = {s["id"] for s in servidores if s["ativo"]} | {
                     r["servidor_id"] for r in atuais
                 }
@@ -438,9 +484,9 @@ def editar_missa(mid):
             db.commit()
             flash("Escala atualizada.", "ok")
             return redirect(url_for("editar_missa", mid=mid))
-        except (ValueError, OverflowError) as exc:
+        except ValueError as exc:
             db.rollback()
-            flash(str(exc) if isinstance(exc, ValueError) else "Dados inválidos.", "erro")
+            flash(str(exc), "erro")
     missa = missa_ou_404(mid)
     return render_template("editar_missa.html", missa=missa,
                            escala=escalas_para([missa])[mid], servidores=servidores)

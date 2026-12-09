@@ -6,7 +6,7 @@
       <article class="aviso-card"><span class="aviso-icone">✦</span>
         <div class="aviso-texto"><h3>{{ a.titulo }}</h3><p>{{ a.mensagem }}</p>
           {% if usuario_logado and usuario_logado.perfil in ('padre','coordenador') %}
-            <form method="post" action="{{ url_for('excluir_aviso',aid=a.id) }}" onsubmit="return confirm('Retirar este aviso?')">
+            <form method="post" action="{{ url_for('excluir_aviso',aid=a.id) }}" data-confirmar="Retirar este aviso?">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button class="btn-link" type="submit">Retirar aviso</button>
             </form>

@@ -116,6 +116,9 @@ def init_db():
                 cols = [r["name"] for r in c.execute(f"PRAGMA table_info({tabela})").fetchall()]
                 if "grupo" not in cols:
                     c.execute(f"ALTER TABLE {tabela} ADD COLUMN grupo TEXT NOT NULL DEFAULT 'altar'")
+        # Índices só depois da coluna grupo existir (bancos antigos recebem a coluna agora).
+        c.execute("CREATE INDEX IF NOT EXISTS idx_missas_grupo ON missas(grupo,data,hora)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_avisos_grupo ON avisos(grupo)")
         padre = c.execute("SELECT id FROM usuarios WHERE perfil='padre' LIMIT 1").fetchone()
         if padre is None:
             user = os.environ.get("PADRE_USER", "").strip()

@@ -36,7 +36,7 @@
   <div class="grupo-botoes">
     <button type="submit" name="acao" value="salvar" class="btn btn-principal">Salvar alterações</button>
     {% if not missa.publicada %}<button type="submit" name="acao" value="publicar" class="btn btn-neutro">Salvar e publicar</button>{% endif %}
-    <button type="submit" name="acao" value="sortear" class="btn btn-contorno" onclick="return confirm('Um novo sorteio substituirá a equipe atual. Continuar?')">Sortear novamente</button>
+    <button type="submit" name="acao" value="sortear" class="btn btn-contorno" data-confirmar="Um novo sorteio substituirá a equipe atual. Continuar?">Sortear novamente</button>
     <a href="{{ url_for('painel') }}" class="btn btn-contorno">Voltar</a>
   </div>
 </form>

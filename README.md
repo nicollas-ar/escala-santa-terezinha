@@ -42,6 +42,8 @@ Na primeira execução, o sistema cria **somente** o usuário do padre definido 
 - Controle de acesso por perfil e checagem de CSRF nos formulários;
 - Não publique senhas, chaves, arquivos `.env`, bancos SQLite ou dados de servidores no GitHub;
 - Em produção, faça backup do banco e restrinja quem acessa as credenciais.
+- O cabeçalho `Content-Security-Policy` só permite scripts e estilos da própria origem; por isso não há JavaScript ou CSS inline.
+- Após 5 tentativas de login erradas, o IP fica bloqueado por 5 minutos.
 
 ## Código
 - `app.py`: rotas, autenticação, escala, publicação e avisos;
@@ -53,3 +55,15 @@ O repositório anterior `nicollas-ar/novo-escala` permanece **inalterado**.
 
 ## Página pública
 A página contém somente a apresentação da paróquia, os avisos e as escalas publicadas, com busca pelo nome do servidor. Apenas padre e coordenadores fazem login. Os servidores são registros internos de escala sem credenciais utilizáveis.
+
+## Testes
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+O GitHub Actions roda esses testes em cada push na `main` e em cada pull request.
+
+## Página pública
+
+O campo "Procurar meu nome" filtra as escalas da equipe escolhida pelo nome do servidor, sem acento e sem diferenciar maiúsculas.

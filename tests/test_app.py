@@ -11,12 +11,20 @@ os.environ["SECRET_KEY"] = "chave-muito-forte-exclusiva-de-teste-123456789"
 os.environ.pop("DATABASE_URL", None)
 os.environ.pop("PRODUCAO", None)
 
+import sqlite3
+
+import app as aplicacao
 from app import app
 import database
 
 class AplicacaoTests(unittest.TestCase):
     def setUp(self):
+        aplicacao._FALHAS.clear()
         self.client = app.test_client()
+
+    def _login(self, usuario, senha):
+        self.client.get("/entrar")
+        return self._post("/entrar", {"usuario": usuario, "senha": senha})
 
     def _post(self, path, data):
         with self.client.session_transaction() as s:
@@ -122,6 +130,62 @@ class AplicacaoTests(unittest.TestCase):
             pagina = self.client.get(f"/?grupo={grupo}").get_data(as_text=True)
             self.assertNotIn("Missa dos Acólitos", pagina)
             self.assertNotIn("Ensaio dos Acólitos", pagina)
+
+    def test_cabecalhos_de_seguranca(self):
+        resp = self.client.get("/")
+        self.assertIn("default-src 'self'", resp.headers["Content-Security-Policy"])
+        self.assertEqual(resp.headers["X-Frame-Options"], "DENY")
+
+    def test_post_sem_token_csrf_e_rejeitado(self):
+        resp = self.client.post("/entrar", data={"usuario": "padre_teste", "senha": "senha-forte-de-teste-123"})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_bloqueio_apos_falhas_de_login(self):
+        self.client.get("/entrar")
+        for _ in range(5):
+            self._post("/entrar", {"usuario": "ninguem", "senha": "errada"})
+        resp = self._post("/entrar", {"usuario": "padre_teste", "senha": "senha-forte-de-teste-123"})
+        self.assertEqual(resp.status_code, 429)
+        aplicacao._FALHAS.clear()
+
+    def test_mensagens_de_erro_amigaveis(self):
+        self._login("padre_teste", "senha-forte-de-teste-123")
+        resp = self._post("/missas/nova", {"nome": "Teste", "data": "2099-05-20", "hora": "25:99",
+                                           "quantidade": "1", "funcoes": "Missal"})
+        self.assertIn("Informe um horário válido.", resp.get_data(as_text=True))
+        resp = self._post("/missas/nova", {"nome": "Teste", "data": "não-é-data", "hora": "10:00",
+                                           "quantidade": "x", "funcoes": "Missal"})
+        self.assertIn("Informe uma quantidade de servidores válida.", resp.get_data(as_text=True))
+        self._post("/sair", {})
+
+    def test_nao_publica_escala_vazia(self):
+        self._login("padre_teste", "senha-forte-de-teste-123")
+        db = database.conectar()
+        try:
+            db.execute("INSERT INTO missas (nome,data,hora,quantidade,funcoes,recado,criado_por,grupo) "
+                       "VALUES ('Vazia','2099-07-01','09:00',1,'[]','',1,'altar')")
+            db.commit()
+            mid = db.execute("SELECT id FROM missas WHERE nome='Vazia'").fetchone()["id"]
+        finally:
+            db.close()
+        resp = self._post(f"/missas/{mid}/publicacao", {})
+        self.assertIn("Não é possível publicar uma escala vazia.", resp.get_data(as_text=True))
+        self._post("/sair", {})
+
+    def test_sorteio_nao_repete_servidores(self):
+        c = sqlite3.connect(":memory:")
+        c.row_factory = sqlite3.Row
+        c.executescript(database.SCHEMA)
+        for i in range(1, 6):
+            c.execute("INSERT INTO usuarios (id,nome,usuario,senha_hash,perfil) VALUES (?,?,?,?, 'servidor')",
+                      (i, f"Servidor {i}", f"s{i}", "x"))
+        c.execute("INSERT INTO missas (id,nome,data,hora,quantidade,funcoes) VALUES (1,'M','2099-01-01','10:00',3,'[]')")
+        aplicacao.sortear(c, 1, [1, 2, 3, 4, 5], 3, "2099-01-01", ["A", "B", "C"])
+        linhas = c.execute("SELECT servidor_id, funcao FROM escala WHERE missa_id=1").fetchall()
+        self.assertEqual(len(linhas), 3)
+        self.assertEqual(len({r["servidor_id"] for r in linhas}), 3)
+        self.assertEqual({r["funcao"] for r in linhas}, {"A", "B", "C"})
+        c.close()
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,7 +36,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn btn-neutro btn-pequeno" type="submit">{{ 'Despublicar' if m.publicada else 'Publicar' }}</button>
       </form>
-      <form method="post" action="{{ url_for('excluir_missa',mid=m.id) }}" class="inline" onsubmit="return confirm('Excluir esta celebração e sua escala?')">
+      <form method="post" action="{{ url_for('excluir_missa',mid=m.id) }}" class="inline" data-confirmar="Excluir esta celebração e sua escala?">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn btn-perigo btn-pequeno" type="submit">Excluir</button>
       </form>
