@@ -123,5 +123,88 @@ class AplicacaoTests(unittest.TestCase):
             self.assertNotIn("Missa dos Acólitos", pagina)
             self.assertNotIn("Ensaio dos Acólitos", pagina)
 
+    def _entrar(self, usuario, senha):
+        self._post("/sair", {})
+        self.client.get("/entrar")
+        self._post("/entrar", {"usuario": usuario, "senha": senha})
+
+    def _buscar(self, sql, params=()):
+        db = database.conectar()
+        try:
+            return db.execute(sql, params).fetchone()
+        finally:
+            db.close()
+
+    def test_supervisao_do_altar_geral(self):
+        """O coordenador do Altar geral comanda coroinhas, acólitos e cerimoniários."""
+        self._entrar("padre_teste", "senha-forte-de-teste-123")
+        self._post("/usuarios", {"nome": "Coordenação do Altar", "usuario": "coord_altar",
+                                 "senha": "senha-altar-geral-123", "grupo": "altar"})
+        self._post("/usuarios", {"nome": "Coordenação dos Coroinhas", "usuario": "coord_coroinhas",
+                                 "senha": "senha-coroinhas-123", "grupo": "coroinhas"})
+        self._post("/usuarios", {"nome": "Coordenação dos Ministros", "usuario": "coord_ministros",
+                                 "senha": "senha-ministros-123", "grupo": "leitor"})
+
+        # Coordenador dos coroinhas cria a própria celebração.
+        self._entrar("coord_coroinhas", "senha-coroinhas-123")
+        self._post("/usuarios", {"nome": "Pedro Coroinha"})
+        pedro = self._buscar("SELECT id FROM usuarios WHERE nome=?", ("Pedro Coroinha",))["id"]
+        self._post("/missas/nova", {"nome": "Missa dos Coroinhas", "data": "2099-07-01", "hora": "09:00",
+                                    "quantidade": "1", "disponiveis": str(pedro), "funcoes": "Turíbulo"})
+        missa_coroinhas = self._buscar("SELECT id,grupo FROM missas WHERE nome=?", ("Missa dos Coroinhas",))
+        self.assertEqual(missa_coroinhas["grupo"], "coroinhas")
+
+        # Ministros têm uma celebração que o altar não deve enxergar.
+        self._entrar("coord_ministros", "senha-ministros-123")
+        self._post("/usuarios", {"nome": "Marta Ministra"})
+        marta = self._buscar("SELECT id FROM usuarios WHERE nome=?", ("Marta Ministra",))["id"]
+        self._post("/missas/nova", {"nome": "Missa dos Ministros", "data": "2099-07-02", "hora": "09:00",
+                                    "quantidade": "1", "disponiveis": str(marta), "funcoes": "Leitura"})
+        missa_ministros = self._buscar("SELECT id FROM missas WHERE nome=?", ("Missa dos Ministros",))["id"]
+
+        self._entrar("coord_altar", "senha-altar-geral-123")
+        painel = self.client.get("/painel").get_data(as_text=True)
+        self.assertIn("Missa dos Coroinhas", painel)
+        self.assertNotIn("Missa dos Ministros", painel)
+        self.assertEqual(self.client.get(f"/missas/{missa_coroinhas['id']}/editar").status_code, 200)
+        self.assertEqual(self.client.get(f"/missas/{missa_ministros}/editar").status_code, 404)
+
+        # Cria celebrações e avisos para as equipes do altar, mas não para os ministros.
+        self._post("/usuarios", {"nome": "Ana Cerimoniária", "grupo": "cerimoniarios"})
+        ana = self._buscar("SELECT id FROM usuarios WHERE nome=?", ("Ana Cerimoniária",))["id"]
+        self._post("/missas/nova?grupo=cerimoniarios", {
+            "nome": "Missa dos Cerimoniários", "data": "2099-07-03", "hora": "10:00",
+            "quantidade": "1", "disponiveis": str(ana), "funcoes": "Mestre de cerimônias"})
+        self.assertEqual(self._buscar("SELECT grupo FROM missas WHERE nome=?",
+                                      ("Missa dos Cerimoniários",))["grupo"], "cerimoniarios")
+        self.assertEqual(self.client.get("/missas/nova?grupo=leitor").status_code, 400)
+        self._post("/avisos/novo", {"titulo": "Ensaio dos Acólitos", "mensagem": "Sábado às 15h.",
+                                    "grupo": "acolitos"})
+        self.assertEqual(self._buscar("SELECT grupo FROM avisos WHERE titulo=?",
+                                      ("Ensaio dos Acólitos",))["grupo"], "acolitos")
+
+        # Uma celebração do Altar geral pode reunir servidores de todas as equipes do altar.
+        pagina = self.client.get("/missas/nova?grupo=altar").get_data(as_text=True)
+        self.assertIn("Pedro Coroinha", pagina)
+        self.assertIn("Ana Cerimoniária", pagina)
+        self.assertNotIn("Marta Ministra", pagina)
+        self._post("/missas/nova?grupo=altar", {
+            "nome": "Missa Solene", "data": "2099-07-04", "hora": "19:00", "quantidade": "2",
+            "disponiveis": [str(pedro), str(ana)], "funcoes": ["Turíbulo", "Mestre de cerimônias"]})
+        solene = self._buscar("SELECT id,grupo FROM missas WHERE nome=?", ("Missa Solene",))
+        self.assertEqual(solene["grupo"], "altar")
+        self.assertEqual(self._buscar("SELECT COUNT(*) AS n FROM escala WHERE missa_id=?",
+                                      (solene["id"],))["n"], 2)
+
+        # Pode desativar um servidor dos coroinhas.
+        self._post(f"/usuarios/{pedro}/alternar", {})
+        self.assertEqual(self._buscar("SELECT ativo FROM usuarios WHERE id=?", (pedro,))["ativo"], 0)
+
+        # O coordenador dos coroinhas continua restrito à própria equipe.
+        self._entrar("coord_coroinhas", "senha-coroinhas-123")
+        self.assertEqual(self.client.get(f"/missas/{solene['id']}/editar").status_code, 404)
+        self.assertNotIn("Missa dos Cerimoniários", self.client.get("/painel").get_data(as_text=True))
+        self._post("/sair", {})
+
 if __name__ == "__main__":
     unittest.main()

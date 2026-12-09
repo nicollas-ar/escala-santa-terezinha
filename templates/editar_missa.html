@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block titulo %}Editar escala | Escala Santa Terezinha{% endblock %}
 {% block conteudo %}
-<section class="pagina-intro"><span class="eyebrow">Edição de escala</span><h1>{{ missa.nome }}</h1>
+<section class="pagina-intro"><span class="eyebrow">Edição de escala · {{ grupos[missa.grupo] }}</span><h1>{{ missa.nome }}</h1>
   <p>{{ missa.data|data_bonita }}, às {{ missa.hora|hora_bonita }} · {{ 'Publicada' if missa.publicada else 'Rascunho' }}</p>
 </section>
 <form method="post" class="form-card formulario">
@@ -15,7 +15,7 @@
           <option value="">Sem servidor</option>
           {% for s in servidores %}
             {% if s.ativo or s.id == e.servidor_id %}
-              <option value="{{ s.id }}" {{ 'selected' if s.id==e.servidor_id else '' }}>{{ s.nome }}{{ ' (inativo)' if not s.ativo else '' }}</option>
+              <option value="{{ s.id }}" {{ 'selected' if s.id==e.servidor_id else '' }}>{{ s.nome }}{{ ' · ' ~ grupos[s.grupo] if s.grupo != missa.grupo else '' }}{{ ' (inativo)' if not s.ativo else '' }}</option>
             {% endif %}
           {% endfor %}
         </select></label>
@@ -26,7 +26,7 @@
     {% for numero in range(1, 4) %}
       <div class="linha-edicao"><span class="numero">+</span>
         <label>Adicionar servidor<select name="servidor_id"><option value="">Sem servidor</option>
-          {% for s in servidores %}{% if s.ativo %}<option value="{{ s.id }}">{{ s.nome }}</option>{% endif %}{% endfor %}
+          {% for s in servidores %}{% if s.ativo %}<option value="{{ s.id }}">{{ s.nome }}{{ ' · ' ~ grupos[s.grupo] if s.grupo != missa.grupo else '' }}</option>{% endif %}{% endfor %}
         </select></label>
         <label>Função<input type="text" name="funcao" maxlength="45" value="Servidor"></label>
       </div>

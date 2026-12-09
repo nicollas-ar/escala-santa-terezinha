@@ -6,6 +6,7 @@ Aplicação exclusiva de **escalas e avisos** da Paróquia Santa Terezinha do Me
 - Página pública: próximas celebrações, escalas publicadas e avisos;
 - Padre: cria/gerencia coordenadores e também administra escalas e avisos;
 - Coordenadores: cadastram/ativam/desativam servidores (sem fotos), elaboram escalas, sorteiam e publicam;
+- Coordenador do **Altar geral**: comanda todo o altar — Altar geral, Coroinhas, Acólitos e Cerimoniários (celebrações, servidores e avisos de todas essas equipes). Uma celebração do Altar geral pode escalar servidores de qualquer equipe do altar. Os Ministros continuam separados;
 - Servidores: não possuem conta nem senha; consultam a escala pública e pesquisam seu nome;
 - Celebrações cadastradas individualmente, sorteio equilibrado, edição manual e compartilhamento por imagem no WhatsApp;
 - Nenhum servidor ou coordenador pré-cadastrado; nada de quiz, finanças, liturgia ou outros módulos.

@@ -146,8 +146,31 @@ def escalas_para(missas):
 def grupo_atual():
     return g.usuario["grupo"] if g.usuario and g.usuario["perfil"] == "coordenador" else None
 
+def grupos_permitidos():
+    """Equipes que o usuário logado administra.
+
+    O padre administra todas. O coordenador do Altar geral comanda o altar
+    inteiro: Altar geral, Coroinhas, Acólitos e Cerimoniários. Os demais
+    coordenadores administram somente a própria equipe.
+    """
+    if not g.usuario:
+        return {}
+    if g.usuario["perfil"] == "padre":
+        return dict(GRUPOS)
+    grupo = g.usuario["grupo"]
+    if grupo == "altar":
+        return dict(GRUPOS_SERVIDORES)
+    return {grupo: GRUPOS.get(grupo, grupo)}
+
+def filtro_grupos():
+    """Trecho SQL que limita a consulta às equipes do usuário logado."""
+    if g.usuario and g.usuario["perfil"] == "padre":
+        return "", ()
+    equipes = tuple(grupos_permitidos())
+    return f" AND grupo IN ({','.join('?' for _ in equipes)})", equipes
+
 def conferir_grupo(item):
-    if not item or (grupo_atual() and item["grupo"] != grupo_atual()):
+    if not item or item["grupo"] not in grupos_permitidos():
         abort(404)
     return item
 
@@ -156,11 +179,21 @@ def grupo_selecionado(valor):
         abort(400)
     return valor
 
+def grupo_para_criar(valor):
+    """Equipe em que uma nova celebração ou aviso será criado."""
+    equipes = grupos_permitidos()
+    if len(equipes) == 1:
+        return next(iter(equipes))
+    valor = valor or grupo_atual() or "altar"
+    if valor not in equipes:
+        abort(400)
+    return valor
+
 def avisos(grupo=None):
-    grupo = grupo or grupo_atual()
     if grupo:
         return get_db().execute("SELECT * FROM avisos WHERE grupo=? ORDER BY id DESC", (grupo,)).fetchall()
-    return get_db().execute("SELECT * FROM avisos ORDER BY id DESC").fetchall()
+    filtro, parametros = filtro_grupos()
+    return get_db().execute("SELECT * FROM avisos WHERE 1=1" + filtro + " ORDER BY id DESC", parametros).fetchall()
 
 @app.route("/")
 def index():
@@ -214,8 +247,8 @@ def sair():
 def painel():
     instante = agora()
     base = (instante.date().isoformat(), instante.date().isoformat(), instante.strftime("%H:%M"))
-    filtro = " AND grupo=?" if grupo_atual() else ""
-    parametros = base + ((grupo_atual(),) if grupo_atual() else ())
+    filtro, equipes = filtro_grupos()
+    parametros = base + equipes
     proximas = get_db().execute(
         """SELECT * FROM missas WHERE (data>? OR (data=? AND hora>=?))
            """ + filtro + " ORDER BY data,hora,id LIMIT 100", parametros
@@ -229,12 +262,7 @@ def painel():
                            escalas=escalas_para(lista), avisos=avisos())
 
 def equipes_de_cadastro():
-    grupo = grupo_atual()
-    if grupo is None:
-        return GRUPOS
-    if grupo == "altar":
-        return GRUPOS_SERVIDORES
-    return {grupo: GRUPOS[grupo]}
+    return grupos_permitidos()
 
 @app.route("/usuarios", methods=["GET", "POST"])
 @acesso("padre", "coordenador")
@@ -297,8 +325,20 @@ def alternar_usuario(uid):
     flash("Situação atualizada.", "ok")
     return redirect(url_for("usuarios"))
 
-def todos_servidores(grupo=None):
-    return get_db().execute("SELECT id,nome,ativo FROM usuarios WHERE perfil='servidor'" + (" AND grupo=?" if grupo else "") + " ORDER BY nome", (grupo,) if grupo else ()).fetchall()
+def equipes_da_escala(grupo):
+    """Equipes cujos servidores podem entrar na escala de uma celebração.
+
+    Uma celebração do Altar geral pode reunir servidores de todo o altar.
+    """
+    return tuple(GRUPOS_SERVIDORES) if grupo == "altar" else (grupo,)
+
+def todos_servidores(grupo):
+    equipes = equipes_da_escala(grupo)
+    marcas = ",".join("?" for _ in equipes)
+    return get_db().execute(
+        f"SELECT id,nome,ativo,grupo FROM usuarios WHERE perfil='servidor' AND grupo IN ({marcas}) ORDER BY nome",
+        equipes,
+    ).fetchall()
 
 def sortear(db, mid, disponiveis, quantidade, data_missa, funcoes):
     """Rodízio ponderado: servidores com menos escalas nos últimos 60 dias têm preferência."""
@@ -346,7 +386,7 @@ def dados_missa_form():
 @app.route("/missas/nova", methods=["GET", "POST"])
 @acesso("padre", "coordenador")
 def nova_missa():
-    grupo = grupo_atual() or grupo_selecionado(request.args.get("grupo", "altar"))
+    grupo = grupo_para_criar(request.args.get("grupo"))
     servidores = [s for s in todos_servidores(grupo) if s["ativo"]]
     if request.method == "POST":
         try:
@@ -379,7 +419,8 @@ def nova_missa():
         except (ValueError, OverflowError) as exc:
             get_db().rollback()
             flash(str(exc) if isinstance(exc, ValueError) else "Dados inválidos.", "erro")
-    return render_template("nova_missa.html", servidores=servidores, grupo=grupo)
+    return render_template("nova_missa.html", servidores=servidores, grupo=grupo,
+                           equipes=grupos_permitidos())
 
 def missa_ou_404(mid):
     item = get_db().execute("SELECT * FROM missas WHERE id=?", (mid,)).fetchone()
@@ -482,11 +523,12 @@ def novo_aviso():
         else:
             db = get_db()
             db.execute("INSERT INTO avisos(titulo,mensagem,criado_por,grupo) VALUES (?,?,?,?)",
-                       (titulo,mensagem,g.usuario["id"], grupo_atual() or grupo_selecionado(request.form.get("grupo", "altar"))))
+                       (titulo,mensagem,g.usuario["id"], grupo_para_criar(request.form.get("grupo"))))
             db.commit()
             flash("Aviso publicado.", "ok")
             return redirect(url_for("painel"))
-    return render_template("novo_aviso.html")
+    return render_template("novo_aviso.html", equipes=grupos_permitidos(),
+                           grupo=request.form.get("grupo", grupo_atual() or "altar"))
 
 @app.post("/avisos/<int:aid>/excluir")
 @acesso("padre", "coordenador")
