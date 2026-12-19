@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS missas (
  publicada INTEGER NOT NULL DEFAULT 0,
  recado TEXT NOT NULL DEFAULT '',
  criado_por INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
- grupo TEXT NOT NULL DEFAULT 'altar'
+ grupo TEXT NOT NULL DEFAULT 'altar',
+ disponibilidade_aberta INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS avisos (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -51,6 +52,7 @@ CREATE TABLE IF NOT EXISTS avisos (
 CREATE TABLE IF NOT EXISTS missa_disponiveis (
  missa_id INTEGER NOT NULL REFERENCES missas(id) ON DELETE CASCADE,
  servidor_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+ pode INTEGER NOT NULL DEFAULT 1,
  PRIMARY KEY(missa_id,servidor_id)
 );
 CREATE TABLE IF NOT EXISTS escala (
@@ -109,13 +111,19 @@ def init_db():
         else:
             c.executescript(SCHEMA)
 
-        for tabela in ("usuarios", "missas", "avisos"):
+        colunas_novas = [(tabela, "grupo", "TEXT NOT NULL DEFAULT 'altar'")
+                         for tabela in ("usuarios", "missas", "avisos")]
+        colunas_novas += [
+            ("missas", "disponibilidade_aberta", "INTEGER NOT NULL DEFAULT 0"),
+            ("missa_disponiveis", "pode", "INTEGER NOT NULL DEFAULT 1"),
+        ]
+        for tabela, coluna, definicao in colunas_novas:
             if POSTGRES:
-                c.execute(f"ALTER TABLE {tabela} ADD COLUMN IF NOT EXISTS grupo TEXT NOT NULL DEFAULT 'altar'")
+                c.execute(f"ALTER TABLE {tabela} ADD COLUMN IF NOT EXISTS {coluna} {definicao}")
             else:
                 cols = [r["name"] for r in c.execute(f"PRAGMA table_info({tabela})").fetchall()]
-                if "grupo" not in cols:
-                    c.execute(f"ALTER TABLE {tabela} ADD COLUMN grupo TEXT NOT NULL DEFAULT 'altar'")
+                if coluna not in cols:
+                    c.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {definicao}")
         padre = c.execute("SELECT id FROM usuarios WHERE perfil='padre' LIMIT 1").fetchone()
         if padre is None:
             user = os.environ.get("PADRE_USER", "").strip()

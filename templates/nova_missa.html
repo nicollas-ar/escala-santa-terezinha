@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block titulo %}Nova celebração | Escala Santa Terezinha{% endblock %}
 {% block conteudo %}
-<section class="pagina-intro"><span class="eyebrow">Planejamento litúrgico · {{ grupos[grupo] }}</span><h1>Nova celebração</h1><p>Cadastre uma celebração por vez, marque os servidores disponíveis e gere um rascunho da escala.</p></section>
+<section class="pagina-intro"><span class="eyebrow">Planejamento litúrgico · {{ grupos[grupo] }}</span><h1>Nova celebração</h1><p>Cadastre uma celebração por vez. Deixe os próprios servidores marcarem se podem servir e sorteie depois, ou marque agora quem está disponível e sorteie na hora.</p></section>
 {% if equipes|length > 1 %}
 <nav class="grupo-botoes" aria-label="Equipe da celebração">
   {% for codigo, nome in equipes.items() %}
@@ -32,7 +32,16 @@
     </div>
     <label class="span2">Orientações para a equipe<textarea name="recado" rows="3" maxlength="300" placeholder="Ex.: Chegar 30 minutos antes.">{{ request.form.get('recado','') }}</textarea></label>
   </div>
-  <fieldset class="grupo-servidores"><legend>Servidores disponíveis</legend>
+  {% set modo = request.form.get('modo', 'abrir') %}
+  <fieldset class="grupo-servidores escolha-modo"><legend>Como montar a equipe</legend>
+    <div class="opcoes-modo">
+      <label class="check-item"><input type="radio" name="modo" value="abrir" {{ 'checked' if modo != 'sortear' else '' }}>
+        <span><strong>Os servidores marcam se podem servir</strong><small>A celebração aparece na página de escalas. Cada um escolhe o nome e responde. Depois você faz o sorteio.</small></span></label>
+      <label class="check-item"><input type="radio" name="modo" value="sortear" {{ 'checked' if modo == 'sortear' else '' }}>
+        <span><strong>Eu marco agora quem está disponível</strong><small>O sorteio acontece na hora, com as pessoas que você marcar abaixo.</small></span></label>
+    </div>
+  </fieldset>
+  <fieldset class="grupo-servidores" id="bloco-disponiveis"><legend>Servidores disponíveis</legend>
     <p class="texto-suave">Marque quem poderá participar do sorteio. O sistema prioriza quem serviu menos nas últimas escalas.</p>
     {% if servidores %}
       <div class="selecao-acoes"><button type="button" class="btn-link" data-selecionar="todos">Marcar todos</button><button type="button" class="btn-link" data-selecionar="nenhum">Desmarcar</button></div>
@@ -43,6 +52,6 @@
       </div>
     {% else %}<p>Nenhum servidor ativo cadastrado. Um coordenador deve <a href="{{ url_for('usuarios') }}">cadastrar servidores</a> primeiro.</p>{% endif %}
   </fieldset>
-  <div class="grupo-botoes"><button class="btn btn-principal" type="submit" {{ 'disabled' if not servidores else '' }}>Gerar rascunho da escala</button><a class="btn btn-contorno" href="{{ url_for('painel') }}">Cancelar</a></div>
+  <div class="grupo-botoes"><button class="btn btn-principal" type="submit" id="botao-criar" {{ 'disabled' if not servidores else '' }}>{{ 'Gerar rascunho da escala' if modo == 'sortear' else 'Criar e abrir para respostas' }}</button><a class="btn btn-contorno" href="{{ url_for('painel') }}">Cancelar</a></div>
 </form>
 {% endblock %}

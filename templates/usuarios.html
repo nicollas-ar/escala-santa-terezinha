@@ -3,7 +3,8 @@
 {% block conteudo %}
 <section class="pagina-intro"><span class="eyebrow">Administração de acessos</span>
   <h1>{{ 'Coordenadores' if perfil_novo=='coordenador' else ('Servidores do altar' if equipes|length > 1 else 'Servidores · ' ~ grupos[usuario_logado.grupo]) }}</h1>
-  <p>{{ 'O padre cadastra os coordenadores, que depois cadastram os servidores.' if perfil_novo=='coordenador' else 'Cadastre o nome e a equipe do servidor. Ele pode consultar a escala da equipe sem fazer login.' }}</p>
+  <p>{{ 'O padre cadastra os coordenadores, que depois cadastram os servidores.' if perfil_novo=='coordenador' else 'Cadastre o nome e a equipe do servidor. Ele pode consultar a escala da equipe sem fazer login.' }}
+  {% if perfil_novo == 'servidor' and pode_mudar %} Para promover ou rebaixar alguém, escolha a nova equipe ao lado do nome e toque em “Mudar”.{% endif %}</p>
 </section>
 <div class="duas-colunas">
 <section class="form-card"><h2>Adicionar {{ 'coordenador' if perfil_novo=='coordenador' else 'servidor' }}</h2>
@@ -28,12 +29,39 @@
   {% if pessoas %}<ul class="lista-usuarios">
     {% for p in pessoas %}
       <li><div class="user-resumo"><strong>{{ p.nome }}</strong><small>{% if perfil_novo == 'coordenador' %}@{{ p.usuario }} · {% endif %}{{ grupos[p.grupo] }}</small></div>
+      <div class="acoes-usuario">
+      {% if perfil_novo == 'servidor' and pode_mudar and p.grupo in grupos_servidores %}{{ mudar_equipe(p) }}{% endif %}
       <form method="post" action="{{ url_for('alternar_usuario',uid=p.id) }}" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn btn-pequeno {{ 'btn-perigo' if p.ativo else 'btn-neutro' }}" type="submit">{{ 'Desativar' if p.ativo else 'Reativar' }}</button>
-      </form></li>
+      </form>
+      </div></li>
     {% endfor %}
   </ul>{% else %}<p class="texto-suave">Ainda não há cadastros.</p>{% endif %}
 </section>
 </div>
+{% if perfil_novo == 'coordenador' and pode_mudar %}
+<section class="form-card secao" id="servidores-altar">
+  <div class="titulo-secao"><div><span class="eyebrow">Promover ou rebaixar</span><h2>Servidores do altar</h2></div><span class="subtitulo">{{ servidores_altar|length }}</span></div>
+  <p class="texto-suave">Escolha a nova equipe e toque em “Mudar”. Ex.: um coroinha pode ser promovido a cerimoniário, ou voltar a ser coroinha.</p>
+  {% if servidores_altar %}<ul class="lista-usuarios">
+    {% for p in servidores_altar %}
+      <li><div class="user-resumo"><strong>{{ p.nome }}</strong><small>{{ grupos[p.grupo] }}{{ ' · inativo' if not p.ativo else '' }}</small></div>
+      <div class="acoes-usuario">{{ mudar_equipe(p) }}</div></li>
+    {% endfor %}
+  </ul>{% else %}<p class="texto-suave">Os coordenadores ainda não cadastraram servidores.</p>{% endif %}
+</section>
+{% endif %}
 {% endblock %}
+
+{% macro mudar_equipe(p) %}
+<form method="post" action="{{ url_for('mudar_equipe', uid=p.id) }}" class="inline form-equipe">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <select name="grupo" aria-label="Equipe de {{ p.nome }}">
+    {% for codigo, nome in grupos_servidores.items() %}
+    <option value="{{ codigo }}"{% if codigo == p.grupo %} selected{% endif %}>{{ nome }}</option>
+    {% endfor %}
+  </select>
+  <button class="btn btn-neutro btn-pequeno" type="submit">Mudar</button>
+</form>
+{% endmacro %}

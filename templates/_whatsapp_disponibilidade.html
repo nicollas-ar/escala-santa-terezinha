@@ -1,0 +1,4 @@
+{# Link pronto para chamar a equipe no WhatsApp a marcar a disponibilidade. Espera a celebração em `m`. #}
+{% set link_resposta = url_for('index', grupo=m.grupo, _external=True) %}
+{% set texto_whats = 'Você pode servir na celebração "' ~ m.nome ~ '" (' ~ (m.data|data_bonita) ~ ', às ' ~ (m.hora|hora_bonita) ~ ')? Escolha seu nome e responda aqui: ' ~ link_resposta %}
+<a class="btn btn-neutro btn-pequeno" href="https://wa.me/?text={{ texto_whats|urlencode }}" target="_blank" rel="noopener">Chamar no WhatsApp</a>

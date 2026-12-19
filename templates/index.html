@@ -23,6 +23,54 @@
   <p class="texto-suave">Nenhum aviso nesta equipe.</p>
   {% endfor %}
 </section>
+{% if abertas %}
+<section class="secao" id="disponibilidade">
+  <div class="titulo-secao"><div><span class="eyebrow">Sua resposta</span><h2>Você pode servir?</h2>
+    <p class="subtitulo-secao">Escolha seu nome e diga se pode servir. Depois a coordenação faz o sorteio da equipe.</p></div></div>
+  <div class="lista-disponibilidade">
+  {% for m in abertas %}
+    {% set r = respostas.get(m.id, {'sim': [], 'nao': []}) %}
+    <article class="celebracao cartao-disponibilidade">
+      <div class="celebracao-cabecalho">
+        <div><div class="eyebrow">{{ grupos[m.grupo] }}</div><h3>{{ m.nome }}</h3></div>
+      </div>
+      <div class="data-celebracao">{{ m.data|data_bonita }} · {{ m.hora|hora_bonita }}</div>
+      {% if m.recado %}<div class="recado"><strong>Orientação:</strong> {{ m.recado }}</div>{% endif %}
+      {% if nomes_por_grupo[m.grupo] %}
+      <form method="post" action="{{ url_for('marcar_disponibilidade', mid=m.id) }}" class="form-disponibilidade">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="aba" value="{{ grupo }}">
+        <label for="nome-{{ m.id }}">Seu nome</label>
+        <select id="nome-{{ m.id }}" name="servidor_id" required>
+          <option value="">Escolha seu nome</option>
+          {% for s in nomes_por_grupo[m.grupo] %}
+          <option value="{{ s.id }}">{{ s.nome }}{{ ' · ' ~ grupos[s.grupo] if s.grupo != m.grupo else '' }}</option>
+          {% endfor %}
+        </select>
+        <div class="botoes-resposta">
+          <button class="btn btn-principal" type="submit" name="resposta" value="sim">✓ Posso servir</button>
+          <button class="btn btn-contorno" type="submit" name="resposta" value="nao">✗ Não posso</button>
+        </div>
+      </form>
+      {% else %}
+      <p class="texto-suave">Ainda não há servidores cadastrados nesta equipe.</p>
+      {% endif %}
+      {% set total = r.sim|length + r.nao|length %}
+      <details class="quem-respondeu">
+        <summary>Quem já respondeu ({{ total }})</summary>
+        {% if total %}
+        <ul>
+          {% for x in r.sim %}<li class="resposta-sim"><span aria-hidden="true">✓</span> {{ x.nome }} <small>pode</small></li>{% endfor %}
+          {% for x in r.nao %}<li class="resposta-nao"><span aria-hidden="true">✗</span> {{ x.nome }} <small>não pode</small></li>{% endfor %}
+        </ul>
+        <p class="texto-suave">Respondeu errado? É só escolher o nome de novo e trocar a resposta.</p>
+        {% else %}<p class="texto-suave">Ninguém respondeu ainda.</p>{% endif %}
+      </details>
+    </article>
+  {% endfor %}
+  </div>
+</section>
+{% endif %}
 <section class="secao" id="escalas">
   <div class="titulo-secao"><h2>Próximas escalas · {{ grupos[grupo] }}</h2></div>
   {% if missas %}

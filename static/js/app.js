@@ -64,6 +64,16 @@ document.addEventListener("DOMContentLoaded", () => {
     criarFuncao("Missal");
   }
   atualizarFuncoes();
+  const blocoDisponiveis = document.getElementById("bloco-disponiveis");
+  const botaoCriar = document.getElementById("botao-criar");
+  function atualizarModo() {
+    const modo = document.querySelector('input[name="modo"]:checked')?.value;
+    if (!modo) return;
+    if (blocoDisponiveis) blocoDisponiveis.hidden = modo === "abrir";
+    if (botaoCriar) botaoCriar.textContent = modo === "abrir" ? "Criar e abrir para respostas" : "Gerar rascunho da escala";
+  }
+  document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener("change", atualizarModo));
+  atualizarModo();
   document.querySelectorAll("[data-selecionar]").forEach(botao => {
     botao.addEventListener("click", () => {
       const selecionar = botao.dataset.selecionar === "todos";

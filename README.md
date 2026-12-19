@@ -9,6 +9,8 @@ Aplicação exclusiva de **escalas e avisos** da Paróquia Santa Terezinha do Me
 - Coordenador do **Altar geral**: comanda todo o altar — Altar geral, Coroinhas, Acólitos e Cerimoniários (celebrações, servidores e avisos de todas essas equipes). Uma celebração do Altar geral pode escalar servidores de qualquer equipe do altar. Os Ministros continuam separados;
 - Servidores: não possuem conta nem senha; consultam a escala pública e pesquisam seu nome;
 - Celebrações cadastradas individualmente, sorteio equilibrado, edição manual e compartilhamento por imagem no WhatsApp;
+- **Disponibilidade marcada pelos próprios servidores**: ao criar a celebração, o coordenador escolhe “Os servidores marcam se podem servir”. Ela aparece na página pública em “Você pode servir?”; cada servidor escolhe o próprio nome e toca em “Posso servir” ou “Não posso” (dá para trocar a resposta). No painel, “Ver respostas e sortear” mostra quem pode, quem não pode e quem não respondeu; o sorteio usa só quem pode e encerra as respostas (o coordenador pode reabrir). Há um botão para chamar a equipe no WhatsApp. Celebrações do Altar geral aparecem para coroinhas, acólitos e cerimoniários. Como os servidores não têm login, qualquer pessoa com o link consegue responder por qualquer nome da lista;
+- **Promover ou rebaixar**: o padre e o coordenador do Altar geral mudam a equipe de um servidor (Coroinhas → Acólitos → Cerimoniários, ou Altar geral) na tela de servidores. Os demais coordenadores não veem essa opção;
 - Nenhum servidor ou coordenador pré-cadastrado; nada de quiz, finanças, liturgia ou outros módulos.
 
 ## Configuração

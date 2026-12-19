@@ -206,5 +206,132 @@ class AplicacaoTests(unittest.TestCase):
         self.assertNotIn("Missa dos Cerimoniários", self.client.get("/painel").get_data(as_text=True))
         self._post("/sair", {})
 
+    def _id(self, nome):
+        return self._buscar("SELECT id FROM usuarios WHERE nome=?", (nome,))["id"]
+
+    def test_promover_e_rebaixar_servidores(self):
+        """Só o padre e o coordenador do Altar geral mudam a equipe de um servidor."""
+        self._entrar("padre_teste", "senha-forte-de-teste-123")
+        self._post("/usuarios", {"nome": "Coord Altar Promo", "usuario": "coord_altar_promo",
+                                 "senha": "senha-altar-promo-123", "grupo": "altar"})
+        self._post("/usuarios", {"nome": "Coord Coroinhas Promo", "usuario": "coord_cor_promo",
+                                 "senha": "senha-coroinhas-promo-123", "grupo": "coroinhas"})
+
+        self._entrar("coord_altar_promo", "senha-altar-promo-123")
+        self._post("/usuarios", {"nome": "Lucas Promovido", "grupo": "coroinhas"})
+        lucas = self._id("Lucas Promovido")
+        pagina = self.client.get("/usuarios").get_data(as_text=True)
+        self.assertIn(f"/usuarios/{lucas}/equipe", pagina)
+
+        resposta = self._post(f"/usuarios/{lucas}/equipe", {"grupo": "cerimoniarios"})
+        self.assertIn("Promoção feita: Lucas Promovido agora está em Cerimoniários",
+                      resposta.get_data(as_text=True))
+        self.assertEqual(self._buscar("SELECT grupo FROM usuarios WHERE id=?", (lucas,))["grupo"], "cerimoniarios")
+        resposta = self._post(f"/usuarios/{lucas}/equipe", {"grupo": "acolitos"})
+        self.assertIn("Rebaixamento feito", resposta.get_data(as_text=True))
+        # Não dá para mandar um servidor do altar para os Ministros.
+        self.assertEqual(self._post(f"/usuarios/{lucas}/equipe", {"grupo": "leitor"}).status_code, 400)
+
+        # Coordenador de uma equipe só não promove nem vê o seletor.
+        self._entrar("coord_cor_promo", "senha-coroinhas-promo-123")
+        self._post("/usuarios", {"nome": "Bia Coroinha"})
+        bia = self._id("Bia Coroinha")
+        self.assertNotIn("/equipe", self.client.get("/usuarios").get_data(as_text=True))
+        self.assertEqual(self._post(f"/usuarios/{bia}/equipe", {"grupo": "cerimoniarios"}).status_code, 403)
+        self.assertEqual(self._buscar("SELECT grupo FROM usuarios WHERE id=?", (bia,))["grupo"], "coroinhas")
+
+        # O padre também promove, pela lista de servidores do altar.
+        self._entrar("padre_teste", "senha-forte-de-teste-123")
+        self.assertIn("Bia Coroinha", self.client.get("/usuarios").get_data(as_text=True))
+        self._post(f"/usuarios/{bia}/equipe", {"grupo": "acolitos"})
+        self.assertEqual(self._buscar("SELECT grupo FROM usuarios WHERE id=?", (bia,))["grupo"], "acolitos")
+        self._post("/sair", {})
+
+    def test_servidores_marcam_disponibilidade(self):
+        """O coordenador abre a celebração, cada servidor responde e depois vem o sorteio."""
+        self._entrar("padre_teste", "senha-forte-de-teste-123")
+        self._post("/usuarios", {"nome": "Coord Acolitos Disp", "usuario": "coord_aco_disp",
+                                 "senha": "senha-acolitos-disp-123", "grupo": "acolitos"})
+        self._entrar("coord_aco_disp", "senha-acolitos-disp-123")
+        for nome in ("Rafa Pode", "Gabi Pode", "Caio Nao Pode", "Duda Sem Resposta"):
+            self._post("/usuarios", {"nome": nome})
+        rafa, gabi, caio = self._id("Rafa Pode"), self._id("Gabi Pode"), self._id("Caio Nao Pode")
+
+        self._post("/missas/nova", {"modo": "abrir", "nome": "Missa com Respostas", "data": "2099-08-01",
+                                    "hora": "08:00", "quantidade": "2", "funcoes": ["Missal", "Velas"],
+                                    "recado": "Chegar 30 min antes"})
+        missa = self._buscar("SELECT * FROM missas WHERE nome=?", ("Missa com Respostas",))
+        self.assertEqual(missa["disponibilidade_aberta"], 1)
+        self.assertEqual(missa["publicada"], 0)
+        self.assertIsNone(self._buscar("SELECT id FROM escala WHERE missa_id=?", (missa["id"],)))
+        self.assertIn("Ver respostas e sortear", self.client.get("/painel").get_data(as_text=True))
+
+        # Sem login, cada um escolhe o nome na página pública e responde.
+        self._post("/sair", {})
+        pagina = self.client.get("/?grupo=acolitos").get_data(as_text=True)
+        self.assertIn("Você pode servir?", pagina)
+        self.assertIn("Missa com Respostas", pagina)
+        self.assertIn("Duda Sem Resposta", pagina)
+        self.assertNotIn("Missa com Respostas", self.client.get("/?grupo=coroinhas").get_data(as_text=True))
+        url = f"/disponibilidade/{missa['id']}"
+        resposta = self._post(url, {"servidor_id": str(rafa), "resposta": "sim", "aba": "acolitos"})
+        self.assertIn("Obrigado, Rafa!", resposta.get_data(as_text=True))
+        self._post(url, {"servidor_id": str(gabi), "resposta": "nao"})
+        self._post(url, {"servidor_id": str(gabi), "resposta": "sim"})  # mudou de ideia
+        self._post(url, {"servidor_id": str(caio), "resposta": "nao"})
+        respostas = self._buscar("SELECT SUM(pode) AS sim, COUNT(*) AS total FROM missa_disponiveis WHERE missa_id=?",
+                                 (missa["id"],))
+        self.assertEqual((respostas["sim"], respostas["total"]), (2, 3))
+        # Nome sem escolher, servidor de outra equipe ou resposta inválida não passam.
+        self.assertIn("Escolha o seu nome", self._post(url, {"servidor_id": "", "resposta": "sim"}).get_data(as_text=True))
+        outro = self._buscar("SELECT id FROM usuarios WHERE perfil='servidor' AND grupo!='acolitos' LIMIT 1")
+        if outro:
+            self.assertEqual(self._post(url, {"servidor_id": str(outro["id"]), "resposta": "sim"}).status_code, 400)
+        self.assertEqual(self._post(url, {"servidor_id": str(rafa), "resposta": "talvez"}).status_code, 400)
+
+        # O coordenador vê as respostas e sorteia só entre quem pode.
+        self._entrar("coord_aco_disp", "senha-acolitos-disp-123")
+        pagina = self.client.get(f"/missas/{missa['id']}/editar").get_data(as_text=True)
+        self.assertIn("Podem servir <span>2</span>", pagina)
+        self.assertIn("Duda Sem Resposta", pagina)
+        resposta = self._post(f"/missas/{missa['id']}/editar", {"acao": "sortear"})
+        self.assertIn("Sorteio feito", resposta.get_data(as_text=True))
+        db = database.conectar()
+        try:
+            escalados = {r["servidor_id"] for r in db.execute(
+                "SELECT servidor_id FROM escala WHERE missa_id=?", (missa["id"],)).fetchall()}
+        finally:
+            db.close()
+        self.assertEqual(escalados, {rafa, gabi})
+        missa = self._buscar("SELECT * FROM missas WHERE id=?", (missa["id"],))
+        self.assertEqual(missa["disponibilidade_aberta"], 0)
+        self.assertEqual(self._buscar("SELECT recado FROM missas WHERE id=?", (missa["id"],))["recado"], "Chegar 30 min antes")
+
+        # Depois do sorteio as respostas ficam encerradas, mas dá para reabrir.
+        self._post("/sair", {})
+        self.client.get("/?grupo=acolitos")
+        resposta = self._post(url, {"servidor_id": str(caio), "resposta": "sim"})
+        self.assertIn("já foram encerradas", resposta.get_data(as_text=True))
+        self._entrar("coord_aco_disp", "senha-acolitos-disp-123")
+        self._post(f"/missas/{missa['id']}/disponibilidade", {})
+        self.assertEqual(self._buscar("SELECT disponibilidade_aberta FROM missas WHERE id=?",
+                                      (missa["id"],))["disponibilidade_aberta"], 1)
+        self._post("/sair", {})
+
+    def test_servidores_do_altar_respondem_celebracao_geral(self):
+        """Uma celebração do Altar geral aparece para coroinhas, acólitos e cerimoniários."""
+        self._entrar("padre_teste", "senha-forte-de-teste-123")
+        self._post("/usuarios", {"nome": "Coord Altar Disp", "usuario": "coord_altar_disp",
+                                 "senha": "senha-altar-disp-123", "grupo": "altar"})
+        self._entrar("coord_altar_disp", "senha-altar-disp-123")
+        self._post("/usuarios", {"nome": "Teo Cerimoniario Disp", "grupo": "cerimoniarios"})
+        self._post("/missas/nova?grupo=altar", {"modo": "abrir", "nome": "Vigília do Altar",
+                                                "data": "2099-09-01", "hora": "20:00",
+                                                "quantidade": "1", "funcoes": "Cruz"})
+        self._post("/sair", {})
+        pagina = self.client.get("/?grupo=cerimoniarios").get_data(as_text=True)
+        self.assertIn("Vigília do Altar", pagina)
+        self.assertIn("Teo Cerimoniario Disp", pagina)
+
 if __name__ == "__main__":
     unittest.main()

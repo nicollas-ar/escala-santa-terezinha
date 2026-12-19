@@ -47,6 +47,8 @@ GRUPOS_SERVIDORES = {
     "altar": "Altar geral",
 }
 GRUPOS = {**GRUPOS_SERVIDORES, "leitor": "Ministros"}
+# Ordem do altar: subir nela é promoção; descer é rebaixamento.
+ESCADA_ALTAR = {"coroinhas": 1, "acolitos": 2, "cerimoniarios": 3}
 
 def agora():
     return datetime.now(FUSO)
@@ -195,18 +197,109 @@ def avisos(grupo=None):
     filtro, parametros = filtro_grupos()
     return get_db().execute("SELECT * FROM avisos WHERE 1=1" + filtro + " ORDER BY id DESC", parametros).fetchall()
 
+def pode_mudar_equipe():
+    """Só o padre e o coordenador do Altar geral promovem ou rebaixam servidores."""
+    if not g.usuario:
+        return False
+    return g.usuario["perfil"] == "padre" or (
+        g.usuario["perfil"] == "coordenador" and g.usuario["grupo"] == "altar")
+
+def missa_e_futura(missa):
+    instante = agora()
+    return (missa["data"], missa["hora"]) >= (instante.date().isoformat(), instante.strftime("%H:%M"))
+
+def grupos_para_disponibilidade(grupo):
+    """Equipes cujas celebrações abertas aparecem na aba de uma equipe.
+
+    Coroinhas, acólitos e cerimoniários também respondem às celebrações do
+    Altar geral, que reúnem o altar inteiro.
+    """
+    if grupo in GRUPOS_SERVIDORES and grupo != "altar":
+        return (grupo, "altar")
+    return (grupo,)
+
+def respostas_para(missas):
+    """Quem marcou que pode (sim) ou não pode (nao) servir em cada celebração.
+
+    Só conta quem está ativo e ainda pertence a uma equipe da celebração:
+    assim os números batem com quem realmente entra no sorteio.
+    """
+    ids = [m["id"] for m in missas]
+    if not ids:
+        return {}
+    equipes = {m["id"]: equipes_da_escala(m["grupo"]) for m in missas}
+    marcas = ",".join("?" for _ in ids)
+    rows = get_db().execute(
+        f"""SELECT d.missa_id,d.servidor_id,d.pode,u.nome,u.grupo,u.ativo
+            FROM missa_disponiveis d JOIN usuarios u ON u.id=d.servidor_id
+            WHERE d.missa_id IN ({marcas}) ORDER BY u.nome""", ids
+    ).fetchall()
+    saida = {mid: {"sim": [], "nao": []} for mid in ids}
+    for r in rows:
+        if r["ativo"] and r["grupo"] in equipes[r["missa_id"]]:
+            saida[r["missa_id"]]["sim" if r["pode"] else "nao"].append(r)
+    return saida
+
 @app.route("/")
 def index():
     grupo = grupo_selecionado(request.args.get("grupo", "altar"))
     instante = agora()
+    hoje, hora = instante.date().isoformat(), instante.strftime("%H:%M")
     m = get_db().execute(
         """SELECT * FROM missas WHERE publicada=1 AND grupo=?
            AND (data>? OR (data=? AND hora>=?))
            ORDER BY data,hora,id LIMIT 60""",
-        (grupo, instante.date().isoformat(), instante.date().isoformat(), instante.strftime("%H:%M"))
+        (grupo, hoje, hoje, hora)
     ).fetchall()
+    equipes_abertas = grupos_para_disponibilidade(grupo)
+    abertas = get_db().execute(
+        f"""SELECT * FROM missas WHERE disponibilidade_aberta=1
+            AND grupo IN ({','.join('?' for _ in equipes_abertas)})
+            AND (data>? OR (data=? AND hora>=?))
+            ORDER BY data,hora,id LIMIT 30""",
+        (*equipes_abertas, hoje, hoje, hora)
+    ).fetchall()
+    nomes_por_grupo = {x["grupo"]: [s for s in todos_servidores(x["grupo"]) if s["ativo"]]
+                       for x in abertas}
     return render_template("index.html", missas=m, escalas=escalas_para(m), avisos=avisos(grupo),
-                           grupo=grupo, grupos_servidores=GRUPOS_SERVIDORES)
+                           grupo=grupo, grupos_servidores=GRUPOS_SERVIDORES, abertas=abertas,
+                           respostas=respostas_para(abertas), nomes_por_grupo=nomes_por_grupo)
+
+@app.post("/disponibilidade/<int:mid>")
+def marcar_disponibilidade(mid):
+    """O próprio servidor escolhe o nome e diz se pode servir (sem login)."""
+    db = get_db()
+    missa = db.execute("SELECT * FROM missas WHERE id=?", (mid,)).fetchone()
+    if not missa:
+        abort(404)
+    aba = request.form.get("aba", "")
+    destino = url_for("index", grupo=aba if aba in GRUPOS else missa["grupo"])
+    if not missa["disponibilidade_aberta"] or not missa_e_futura(missa):
+        flash("As respostas para essa celebração já foram encerradas.", "erro")
+        return redirect(destino)
+    resposta = request.form.get("resposta", "")
+    if resposta not in ("sim", "nao"):
+        abort(400)
+    try:
+        sid = int(request.form.get("servidor_id", ""))
+    except ValueError:
+        flash("Escolha o seu nome na lista antes de responder.", "erro")
+        return redirect(destino)
+    servidor = next((s for s in todos_servidores(missa["grupo"]) if s["id"] == sid and s["ativo"]), None)
+    if not servidor:
+        abort(400)
+    db.execute(
+        """INSERT INTO missa_disponiveis(missa_id,servidor_id,pode) VALUES (?,?,?)
+           ON CONFLICT(missa_id,servidor_id) DO UPDATE SET pode=excluded.pode""",
+        (mid, sid, 1 if resposta == "sim" else 0),
+    )
+    db.commit()
+    primeiro = servidor["nome"].split()[0]
+    if resposta == "sim":
+        flash(f"Obrigado, {primeiro}! Anotamos que você pode servir em “{missa['nome']}”.", "ok")
+    else:
+        flash(f"Tudo bem, {primeiro}. Anotamos que você não pode servir em “{missa['nome']}”.", "ok")
+    return redirect(destino)
 
 @app.route("/saude")
 def saude():
@@ -259,7 +352,8 @@ def painel():
     ).fetchall()
     lista = proximas + anteriores
     return render_template("painel.html", proximas=proximas, anteriores=anteriores,
-                           escalas=escalas_para(lista), avisos=avisos())
+                           escalas=escalas_para(lista), avisos=avisos(),
+                           respostas=respostas_para(lista))
 
 def equipes_de_cadastro():
     return grupos_permitidos()
@@ -309,8 +403,43 @@ def usuarios():
         f"SELECT id,nome,usuario,ativo,grupo FROM usuarios WHERE perfil=? AND grupo IN ({marcas}) ORDER BY nome",
         (perfil_novo, *equipes),
     ).fetchall()
+    # O padre cadastra coordenadores, mas também promove e rebaixa os servidores do altar.
+    servidores_altar = []
+    if g.usuario["perfil"] == "padre":
+        servidores_altar = db.execute(
+            f"""SELECT id,nome,ativo,grupo FROM usuarios WHERE perfil='servidor'
+                AND grupo IN ({','.join('?' for _ in GRUPOS_SERVIDORES)}) ORDER BY nome""",
+            tuple(GRUPOS_SERVIDORES),
+        ).fetchall()
     return render_template("usuarios.html", pessoas=pessoas, perfil_novo=perfil_novo,
-                           equipes=equipes, grupo=grupo)
+                           equipes=equipes, grupo=grupo, pode_mudar=pode_mudar_equipe(),
+                           grupos_servidores=GRUPOS_SERVIDORES, servidores_altar=servidores_altar)
+
+@app.post("/usuarios/<int:uid>/equipe")
+@acesso("padre", "coordenador")
+def mudar_equipe(uid):
+    """Promove ou rebaixa um servidor entre as equipes do altar."""
+    if not pode_mudar_equipe():
+        abort(403)
+    novo = request.form.get("grupo", "")
+    if novo not in GRUPOS_SERVIDORES:
+        abort(400)
+    db = get_db()
+    pessoa = db.execute("SELECT * FROM usuarios WHERE id=? AND perfil='servidor'", (uid,)).fetchone()
+    if not pessoa or pessoa["grupo"] not in GRUPOS_SERVIDORES:
+        abort(404)
+    if pessoa["grupo"] == novo:
+        flash(f"{pessoa['nome']} já está em {GRUPOS[novo]}.", "ok")
+        return redirect(url_for("usuarios"))
+    db.execute("UPDATE usuarios SET grupo=? WHERE id=?", (novo, uid))
+    db.commit()
+    antes, depois = ESCADA_ALTAR.get(pessoa["grupo"]), ESCADA_ALTAR.get(novo)
+    if antes and depois:
+        tipo = "Promoção feita" if depois > antes else "Rebaixamento feito"
+    else:
+        tipo = "Mudança feita"
+    flash(f"{tipo}: {pessoa['nome']} agora está em {GRUPOS[novo]}.", "ok")
+    return redirect(url_for("usuarios"))
 
 @app.post("/usuarios/<int:uid>/alternar")
 @acesso("padre", "coordenador")
@@ -383,6 +512,15 @@ def dados_missa_form():
     datetime.strptime(hora, "%H:%M")
     return nome, data_obj, hora, quantidade, recado, funcoes
 
+def inserir_missa(db, nome, dia, hora, quantidade, funcoes, recado, grupo, aberta):
+    valores = (nome, dia.isoformat(), hora, quantidade, json.dumps(funcoes), recado,
+               g.usuario["id"], grupo, 1 if aberta else 0)
+    sql = """INSERT INTO missas(nome,data,hora,quantidade,funcoes,recado,criado_por,grupo,disponibilidade_aberta)
+             VALUES (?,?,?,?,?,?,?,?,?)"""
+    if database.POSTGRES:
+        return db.execute(sql + " RETURNING id", valores).fetchone()["id"]
+    return db.execute(sql, valores).lastrowid
+
 @app.route("/missas/nova", methods=["GET", "POST"])
 @acesso("padre", "coordenador")
 def nova_missa():
@@ -391,28 +529,26 @@ def nova_missa():
     if request.method == "POST":
         try:
             nome, inicial, hora, quantidade, recado, funcoes = dados_missa_form()
+            # "abrir": os próprios servidores marcam se podem servir e o sorteio vem depois.
+            # "sortear": o coordenador marca os disponíveis e o sorteio acontece na hora.
+            modo = request.form.get("modo", "sortear")
+            if modo not in ("abrir", "sortear"):
+                raise ValueError("Escolha como a equipe será montada.")
+            db = get_db()
+            if modo == "abrir":
+                inserir_missa(db, nome, inicial, hora, quantidade, funcoes, recado, grupo, aberta=True)
+                db.commit()
+                flash("Celebração criada! Ela já aparece na página de escalas para os servidores "
+                      "marcarem se podem servir. Depois, abra “Ver respostas e sortear”.", "ok")
+                return redirect(url_for("painel"))
             disponiveis = list(dict.fromkeys(int(x) for x in request.form.getlist("disponiveis")))
             validos = {x["id"] for x in servidores}
             if not disponiveis or not set(disponiveis).issubset(validos) or quantidade > len(disponiveis):
                 raise ValueError("Selecione servidores ativos suficientes para a quantidade informada.")
-            db = get_db()
-            for dia in [inicial]:
-                if database.POSTGRES:
-                    mid = db.execute(
-                        """INSERT INTO missas(nome,data,hora,quantidade,funcoes,recado,criado_por,grupo)
-                           VALUES (?,?,?,?,?,?,?,?) RETURNING id""",
-                        (nome, dia.isoformat(), hora, quantidade, json.dumps(funcoes), recado, g.usuario["id"], grupo)
-                    ).fetchone()["id"]
-                else:
-                    cur = db.execute(
-                        """INSERT INTO missas(nome,data,hora,quantidade,funcoes,recado,criado_por,grupo)
-                           VALUES (?,?,?,?,?,?,?,?)""",
-                        (nome, dia.isoformat(), hora, quantidade, json.dumps(funcoes), recado, g.usuario["id"], grupo)
-                    )
-                    mid = cur.lastrowid
-                for uid in disponiveis:
-                    db.execute("INSERT INTO missa_disponiveis(missa_id,servidor_id) VALUES (?,?)", (mid, uid))
-                sortear(db, mid, disponiveis, quantidade, dia.isoformat(), funcoes)
+            mid = inserir_missa(db, nome, inicial, hora, quantidade, funcoes, recado, grupo, aberta=False)
+            for uid in disponiveis:
+                db.execute("INSERT INTO missa_disponiveis(missa_id,servidor_id,pode) VALUES (?,?,1)", (mid, uid))
+            sortear(db, mid, disponiveis, quantidade, inicial.isoformat(), funcoes)
             db.commit()
             flash("Celebração e escala criadas como rascunho. Revise antes de publicar.", "ok")
             return redirect(url_for("painel"))
@@ -435,20 +571,32 @@ def editar_missa(mid):
     atuais = escalas_para([missa])[mid]
     if request.method == "POST":
         acao = request.form.get("acao", "salvar")
+        mensagem = "Escala atualizada."
         try:
-            recado = request.form.get("recado", "").strip()
-            if len(recado) > 300:
-                raise ValueError("Recado muito longo.")
+            # O botão de sorteio da área de disponibilidade não envia o recado: mantém o atual.
+            recado = request.form.get("recado")
+            if recado is not None:
+                recado = recado.strip()
+                if len(recado) > 300:
+                    raise ValueError("Recado muito longo.")
             if acao == "sortear":
                 disponiveis = [r["servidor_id"] for r in db.execute(
-                    "SELECT servidor_id FROM missa_disponiveis WHERE missa_id=?", (mid,)
+                    "SELECT servidor_id FROM missa_disponiveis WHERE missa_id=? AND pode=1", (mid,)
                 ).fetchall()]
                 ativos = {s["id"] for s in servidores if s["ativo"]}
                 disponiveis = [uid for uid in disponiveis if uid in ativos]
                 if not disponiveis:
-                    raise ValueError("Não há servidores disponíveis ativos para sortear.")
-                sortear(db, mid, disponiveis, min(missa["quantidade"],len(disponiveis)),
+                    raise ValueError("Ninguém marcou que pode servir ainda. Espere as respostas "
+                                     "ou monte a equipe manualmente abaixo.")
+                vagas = missa["quantidade"]
+                sortear(db, mid, disponiveis, min(vagas, len(disponiveis)),
                         missa["data"], json.loads(missa["funcoes"]))
+                # Depois do sorteio as respostas se encerram; dá para reabrir se precisar.
+                db.execute("UPDATE missas SET disponibilidade_aberta=0 WHERE id=?", (mid,))
+                mensagem = "Sorteio feito e respostas encerradas. Confira a equipe e publique."
+                if len(disponiveis) < vagas:
+                    mensagem += (f" Atenção: só {len(disponiveis)} pessoa(s) podiam servir "
+                                 f"para {vagas} vagas.")
             else:
                 ids_raw = request.form.getlist("servidor_id")
                 funcoes = request.form.getlist("funcao")
@@ -475,16 +623,34 @@ def editar_missa(mid):
                     raise ValueError("Inclua pelo menos um servidor antes de publicar.")
                 if acao == "publicar":
                     db.execute("UPDATE missas SET publicada=1 WHERE id=?", (mid,))
-            db.execute("UPDATE missas SET recado=? WHERE id=?", (recado, mid))
+            if recado is not None:
+                db.execute("UPDATE missas SET recado=? WHERE id=?", (recado, mid))
             db.commit()
-            flash("Escala atualizada.", "ok")
+            flash(mensagem, "ok")
             return redirect(url_for("editar_missa", mid=mid))
         except (ValueError, OverflowError) as exc:
             db.rollback()
             flash(str(exc) if isinstance(exc, ValueError) else "Dados inválidos.", "erro")
     missa = missa_ou_404(mid)
+    respostas = respostas_para([missa])[mid]
+    responderam = {r["servidor_id"] for r in respostas["sim"] + respostas["nao"]}
+    sem_resposta = [s for s in servidores if s["ativo"] and s["id"] not in responderam]
     return render_template("editar_missa.html", missa=missa,
-                           escala=escalas_para([missa])[mid], servidores=servidores)
+                           escala=escalas_para([missa])[mid], servidores=servidores,
+                           respostas=respostas, sem_resposta=sem_resposta)
+
+@app.post("/missas/<int:mid>/disponibilidade")
+@acesso("padre", "coordenador")
+def alternar_disponibilidade(mid):
+    """Abre ou encerra as respostas dos servidores para uma celebração."""
+    missa = missa_ou_404(mid)
+    db = get_db()
+    novo = 0 if missa["disponibilidade_aberta"] else 1
+    db.execute("UPDATE missas SET disponibilidade_aberta=? WHERE id=?", (novo, mid))
+    db.commit()
+    flash("Respostas abertas: os servidores já podem marcar se podem servir." if novo
+          else "Respostas encerradas.", "ok")
+    return redirect(url_for("editar_missa", mid=mid))
 
 @app.post("/missas/<int:mid>/publicacao")
 @acesso("padre", "coordenador")
